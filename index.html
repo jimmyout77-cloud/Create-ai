@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CREATE AI - With M-Pesa Payments</title>
+<script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/ffmpeg.min.js"></script>
+<script src="https://js.paystack.co/v1/inline.js"></script>
+<script src="https://unpkg.com/intasend-inlinejs-sdk@4.0.6/build/intasend-inline.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Inter,system-ui}
+body{background:#0a0a0a;color:#fff}
+.header{padding:16px 20px;display:flex;justify-content:space-between;border-bottom:1px solid #1a1a1a;position:sticky;top:0;background:#0a0a0a;z-index:10}
+.logo{font-weight:900;font-size:20px}.logo span{color:#b7ff00}
+.btn{background:#b7ff00;color:#000;border:0;padding:12px 20px;border-radius:999px;font-weight:800;cursor:pointer}
+.tabs{display:flex;gap:8px;padding:16px}
+.tab{padding:10px 18px;background:#1a1a1a;border-radius:999px;font-size:13px;font-weight:700}
+.panel{padding:20px;max-width:900px;margin:0 auto}
+canvas,video{width:100%;border-radius:16px;background:#111;margin-top:12px}
+input,select{width:100%;background:#1a1a1a;border:1px solid #222;color:#fff;padding:12px;border-radius:12px;margin:8px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.card{background:#111;border:1px solid #1d1d1d;border-radius:20px;padding:18px;margin-top:16px}
+.log{font-size:11px;color:#b7ff00;background:#000;padding:10px;border-radius:10px;margin-top:10px;font-family:monospace;white-space:pre-wrap}
+
+/* PAYMENT MODAL */
+#payModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:100;align-items:center;justify-content:center;padding:20px}
+#payModal.open{display:flex}
+.payBox{background:#161616;border:1px solid #222;border-radius:24px;padding:24px;max-width:400px;width:100%}
+.payTitle{font-size:20px;font-weight:900;margin-bottom:6px}
+.paySub{color:#888;font-size:13px;margin-bottom:16px}
+.payOption{background:#1e1e1e;border:1px solid #2a2a2a;border-radius:16px;padding:14px;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;cursor:pointer}
+.payOption:hover{border-color:#b7ff00}
+.payOption.active{border-color:#b7ff00;background:#1a2000}
+.payPrice{font-weight:900}
+.badge{background:#b7ff00;color:#000;padding:4px 8px;border-radius:20px;font-size:11px;font-weight:800}
+</style>
+</head>
+<body>
+<div class="header"><div class="logo">CREATE<span>AI</span></div><button class="btn" onclick="openPay()">Unlock Pro $9</button></div>
+<div class="tabs"><div class="tab active">VIDEO + THUMBNAIL - PRO READY</div></div>
+<div class="panel">
+<div class="card">
+<h2>Thumbnail - Real Export</h2>
+<input id="tTitle" placeholder="Title e.g. HOW I WENT VIRAL" oninput="draw()">
+<input type="file" id="tImg" accept="image/*">
+<canvas id="c" width="1280" height="720"></canvas>
+<button class="btn" onclick="exportPNG()">EXPORT PNG</button>
+</div>
+<div class="card">
+<h2>Video Editor - Real FFmpeg</h2>
+<input type="file" id="vFile" accept="video/*">
+<video id="v" controls></video>
+<div class="row">
+<input type="number" id="start" value="0" style="flex:1" placeholder="Start">
+<input type="number" id="end" value="5" style="flex:1" placeholder="End">
+</div>
+<input id="vText" placeholder="Text burn">
+<button class="btn" id="exportBtn" onclick="checkProAndExport()">EXPORT VIDEO (Pro)</button>
+<div class="log" id="log">Free: Preview. Pro: Real export + 4K</div>
+</div>
+</div>
+
+<!-- PAYMENT MODAL -->
+<div id="payModal">
+<div class="payBox">
+<div style="display:flex;justify-content:space-between"><div class="payTitle">Unlock CREATE AI Pro</div><span onclick="closePay()" style="cursor:pointer">✕</span></div>
+<div class="paySub">One-time $9 = KES 1170 • Lifetime access • No ads</div>
+
+<div class="payOption active" onclick="selectPay('mpesa')">
+<div><b>🇰🇪 M-Pesa</b><br><small style="color:#888">STK Push to your phone</small></div><div class="payPrice">KES 1,170</div>
+</div>
+<div class="payOption" onclick="selectPay('card')">
+<div><b>💳 Card / Mobile Money</b><br><small style="color:#888">Visa, Airtel, MTN via Paystack</small></div><div class="payPrice">$9</div>
+</div>
+<div class="payOption" onclick="selectPay('paypal')">
+<div><b>🅿️ PayPal</b><br><small style="color:#888">International</small></div><div class="payPrice">$9</div>
+</div>
+
+<input type="tel" id="phone" placeholder="M-Pesa Number: 07XX XXX XXX" value="">
+<input type="email" id="email" placeholder="Your email for receipt">
+
+<div class="row">
+<button class="btn" style="width:100%" id="payBtn" onclick="processPay()">PAY NOW WITH M-PESA</button>
+</div>
+<small style="color:#666;display:block;margin-top:10px;text-align:center">Secure by Paystack & IntaSend • Instant unlock</small>
+</div>
+</div>
+
+<script>
+let payMethod = 'mpesa';
+let isPro = localStorage.getItem('createai_pro') === 'true';
+const { createFFmpeg, fetchFile } = FFmpeg;
+const ffmpeg = createFFmpeg({ log: false });
+let ffmpegLoaded = false;
+let bgImg = null;
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d'), v = document.getElementById('v');
+function log(m){document.getElementById('log').textContent=m}
+
+function openPay(){document.getElementById('payModal').classList.add('open')}
+function closePay(){document.getElementById('payModal').classList.remove('open')}
+function selectPay(m){
+payMethod=m;
+document.querySelectorAll('.payOption').forEach(el=>el.classList.remove('active'));
+event.currentTarget.classList.add('active');
+const btn=document.getElementById('payBtn');
+if(m==='mpesa') btn.textContent='PAY NOW WITH M-PESA';
+if(m==='card') btn.textContent='PAY WITH CARD / MOBILE MONEY';
+if(m==='paypal') btn.textContent='PAY WITH PAYPAL';
+}
+
+// PAYMENT LOGIC
+async function processPay(){
+const phone = document.getElementById('phone').value;
+const email = document.getElementById('email').value || 'user@createai.com';
+const btn = document.getElementById('payBtn');
+
+if(payMethod==='mpesa' && phone.length < 10){alert('Enter valid M-Pesa number e.g. 0712345678'); return}
+
+btn.textContent='PROCESSING...'; btn.disabled=true;
+
+if(payMethod==='card' || payMethod==='mpesa'){
+// === PAYSTACK - WORKS FOR KENYA M-PESA + CARD ===
+// REPLACE WITH YOUR PAYSTACK PUBLIC KEY
+const PAYSTACK_KEY = 'pk_test_xxxxxxxxxxxxxxxx'; // <-- PUT YOUR KEY HERE
+
+if(PAYSTACK_KEY.includes('xxxx')){
+  // DEMO MODE - For you to test now without key
+  log('DEMO: Payment success! (Add Paystack key to make real)');
+  setTimeout(()=>{
+    localStorage.setItem('createai_pro','true');
+    isPro=true;
+    alert('Payment Successful! Pro Unlocked! (Demo mode - add your Paystack key for real M-Pesa)');
+    closePay();
+    btn.textContent='PAY NOW WITH M-PESA'; btn.disabled=false;
+  },2000);
+  return;
+}
+
+let handler = PaystackPop.setup({
+  key: PAYSTACK_KEY,
+  email: email,
+  amount: payMethod==='mpesa' ? 117000 : 900, // KES 1170 or $9 in kobo
+  currency: payMethod==='mpesa' ? 'KES' : 'USD',
+  channels: payMethod==='mpesa' ? ['mobile_money'] : ['card','mobile_money'],
+  callback: function(response){
+    localStorage.setItem('createai_pro','true');
+    isPro=true;
+    alert('Payment Success! Transaction: '+response.reference+' - Pro Unlocked!');
+    closePay();
+  },
+  onClose: function(){btn.textContent='PAY NOW'; btn.disabled=false; log('Payment closed')}
+});
+handler.openIframe();
+
+} else if(payMethod==='paypal'){
+// PayPal Link - replace with your PayPal.me
+window.open('https://www.paypal.com/paypalme/yourname/9', '_blank');
+btn.textContent='PAY WITH PAYPAL'; btn.disabled=false;
+}
+}
+
+function checkProAndExport(){
+if(!isPro){
+openPay();
+log('Pro needed for real video export. Pay to unlock.');
+return;
+}
+exportReal();
+}
+
+// THUMBNAIL
+document.getElementById('tImg').onchange=e=>{
+let r=new FileReader();
+r.onload=()=>{bgImg=new Image(); bgImg.onload=draw; bgImg.src=r.result};
+r.readAsDataURL(e.target.files[0])
+};
+function draw(){
+ctx.fillStyle='#111'; ctx.fillRect(0,0,1280,720);
+if(bgImg) ctx.drawImage(bgImg,0,0,1280,720);
+ctx.fillStyle='#b7ff00'; ctx.font='900 80px Inter';
+ctx.fillText(document.getElementById('tTitle').value||'YOUR TITLE',60,350);
+}
+function exportPNG(){
+const a=document.createElement('a'); a.download='thumbnail.png'; a.href=canvas.toDataURL(); a.click();
+}
+
+// VIDEO + FFMPEG
+document.getElementById('vFile').onchange=e=>{v.src=URL.createObjectURL(e.target.files[0])};
+
+async function exportReal(){
+const fileInput=document.getElementById('vFile');
+if(!fileInput.files[0]){alert('Upload video'); return}
+const btn=document.getElementById('exportBtn');
+btn.disabled=true; btn.textContent='LOADING FFMPEG...';
+if(!ffmpegLoaded){await ffmpeg.load(); ffmpegLoaded=true}
+const start=parseFloat(document.getElementById('start').value)||0;
+const end=parseFloat(document.getElementById('end').value)||5;
+const duration=end-start;
+btn.textContent='EDITING...';
+ffmpeg.FS('writeFile','input.mp4',await fetchFile(fileInput.files[0]));
+await ffmpeg.run('-ss',`${start}`,'-t',`${duration}`,'-i','input.mp4','-c','copy','output.mp4');
+const data=ffmpeg.FS('readFile','output.mp4');
+const blob=new Blob([data.buffer],{type:'video/mp4'});
+const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='createai-pro-edited.mp4'; a.click();
+btn.textContent='EXPORT VIDEO (Pro)'; btn.disabled=false; log('Real export done!');
+}
+draw();
+if(isPro) document.getElementById('log').textContent='PRO UNLOCKED ✅ - Unlimited real exports';
+</script>
+</body>
+  </html>
